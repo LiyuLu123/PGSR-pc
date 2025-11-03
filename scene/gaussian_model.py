@@ -14,6 +14,7 @@ import numpy as np
 from utils.general_utils import inverse_sigmoid, get_expon_lr_func, build_rotation, build_scaling
 from torch import nn
 import os
+import open3d as o3d
 from utils.system_utils import mkdir_p
 from plyfile import PlyData, PlyElement
 from utils.sh_utils import RGB2SH
@@ -50,6 +51,7 @@ class GaussianModel:
         self.inverse_opacity_activation = inverse_sigmoid
 
         self.rotation_activation = torch.nn.functional.normalize
+
 
     def __init__(self, sh_degree : int):
         self.active_sh_degree = 0
@@ -155,6 +157,8 @@ class GaussianModel:
         gaussian_to_cam_global = view_cam.camera_center - self._xyz
         neg_mask = (normal_global * gaussian_to_cam_global).sum(-1) < 0.0
         normal_global[neg_mask] = -normal_global[neg_mask]
+        # print(normal_global)
+        # exit()
         return normal_global
     
     def get_rotation_matrix(self):
@@ -167,34 +171,106 @@ class GaussianModel:
         if self.active_sh_degree < self.max_sh_degree:
             self.active_sh_degree += 1
 
-    def create_from_pcd(self, pcd : BasicPointCloud, spatial_lr_scale : float):
+    def create_from_ply(self, pcd : BasicPointCloud, spatial_lr_scale : float):
+        """
+        从点云创建高斯散射模型参数（支持PLY格式）
+        Args:
+            pcd: BasicPointCloud对象
+            spatial_lr_scale: 空间学习率缩放因子
+        """
+        # self.spatial_lr_scale = spatial_lr_scale
+        # # 转换点云位置到GPU
+        # fused_point_cloud = torch.tensor(pcd.points).float().cuda()
+        # # 处理颜色信息
+        # colors = torch.tensor(pcd.colors).float().cuda()
+        # # 确保颜色在[0,1]范围内
+        # colors = torch.clamp(colors, 0.0, 1.0)
+        # # 转换RGB到球谐函数系数
+        # fused_color = RGB2SH(colors)
+        #
+        # # 初始化球谐特征张量
+        # features = torch.zeros((fused_color.shape[0], 3, (self.max_sh_degree + 1) ** 2)).float().cuda()
+        # features[:, :3, 0] = fused_color  # DC分量
+        # features[:, 3:, 1:] = 0.0  # 高阶分量初始化为0
+        # # 计算每个点到最近邻的距离
+        # dist = torch.sqrt(torch.clamp_min(distCUDA2(fused_point_cloud),0.0000001))
+        # # 初始化尺度参数（对数空间）
+        # scales = torch.log(dist)[..., None].repeat(1, 3)
+        # # 初始化旋转参数（单位四元数）
+        # rots = torch.zeros((fused_point_cloud.shape[0], 4), device="cuda")
+        # rots[:, 0] = 1  # w分量设为1
+        # # 初始化透明度（逆sigmoid变换）
+        # opacities = inverse_sigmoid(0.1 * torch.ones((fused_point_cloud.shape[0], 1), dtype=torch.float, device="cuda"))
+        # # 初始化KNN特征
+        # knn_f = torch.randn((fused_point_cloud.shape[0], 6)).float().cuda()
+        #
+        # # 注册所有可训练参数
+        # self._xyz = nn.Parameter(fused_point_cloud.requires_grad_(True))
+        # self._knn_f = nn.Parameter(knn_f.requires_grad_(True))
+        # self._features_dc = nn.Parameter(features[:, :, 0:1].transpose(1, 2).contiguous().requires_grad_(True))
+        # self._features_rest = nn.Parameter(features[:, :, 1:].transpose(1, 2).contiguous().requires_grad_(True))
+        # self._scaling = nn.Parameter(scales.requires_grad_(True))
+        # self._rotation = nn.Parameter(rots.requires_grad_(True))
+        # self._opacity = nn.Parameter(opacities.requires_grad_(True))
+        #
+        # # 初始化辅助变量
+        # self.max_radii2D = torch.zeros((self.get_xyz.shape[0]), device="cuda")
+        # self.max_weight = torch.zeros((self.get_xyz.shape[0]), device="cuda")
         self.spatial_lr_scale = spatial_lr_scale
+
+        # 转换点云位置到GPU
         fused_point_cloud = torch.tensor(np.asarray(pcd.points)).float().cuda()
-        fused_color = RGB2SH(torch.tensor(np.asarray(pcd.colors)).float().cuda())
+
+        # 🆕 处理颜色信息 - 支持PLY格式
+        colors = np.asarray(pcd.colors)
+        # 确保颜色在[0,1]范围内
+        colors = np.clip(colors, 0.0, 1.0)
+        # 转换RGB到球谐函数系数
+        fused_color = RGB2SH(torch.tensor(colors).float().cuda())
+
+        # 初始化球谐特征张量
         features = torch.zeros((fused_color.shape[0], 3, (self.max_sh_degree + 1) ** 2)).float().cuda()
-        features[:, :3, 0 ] = fused_color
-        features[:, 3:, 1:] = 0.0
+        features[:, :3, 0] = fused_color  # DC分量
+        features[:, 3:, 1:] = 0.0  # 高阶分量初始化为0
 
         print("Number of points at initialisation : ", fused_point_cloud.shape[0])
 
-        dist = torch.sqrt(torch.clamp_min(distCUDA2(torch.from_numpy(np.asarray(pcd.points)).float().cuda()), 0.0000001))
-        # print(f"new scale {torch.quantile(dist, 0.1)}")
-        scales = torch.log(dist)[...,None].repeat(1, 3)
+        # 🆕 改进距离计算
+        dist = torch.sqrt(torch.clamp_min(
+            distCUDA2(fused_point_cloud),
+            0.0000001
+        ))
+
+        # 初始化尺度参数（对数空间）
+        scales = torch.log(dist)[..., None].repeat(1, 3)
+
+        # 初始化旋转参数（单位四元数）
         rots = torch.zeros((fused_point_cloud.shape[0], 4), device="cuda")
-        rots[:, 0] = 1
+        rots[:, 0] = 1  # w分量设为1
 
-        opacities = inverse_sigmoid(0.1 * torch.ones((fused_point_cloud.shape[0], 1), dtype=torch.float, device="cuda"))
+        # 初始化透明度（逆sigmoid变换）
+        opacities = inverse_sigmoid(
+            0.1 * torch.ones((fused_point_cloud.shape[0], 1), dtype=torch.float, device="cuda")
+        )
 
-        knn_f = torch.randn((fused_point_cloud.shape[0], 6)).float().cuda()
+        # 🆕 初始化KNN特征（如果原代码中有）
+        if hasattr(self, '_knn_f'):
+            knn_f = torch.randn((fused_point_cloud.shape[0], 6)).float().cuda()
+            self._knn_f = nn.Parameter(knn_f.requires_grad_(True))
+
+        # 注册所有可训练参数
         self._xyz = nn.Parameter(fused_point_cloud.requires_grad_(True))
-        self._knn_f = nn.Parameter(knn_f.requires_grad_(True))
-        self._features_dc = nn.Parameter(features[:,:,0:1].transpose(1, 2).contiguous().requires_grad_(True))
-        self._features_rest = nn.Parameter(features[:,:,1:].transpose(1, 2).contiguous().requires_grad_(True))
+        self._features_dc = nn.Parameter(features[:, :, 0:1].transpose(1, 2).contiguous().requires_grad_(True))
+        self._features_rest = nn.Parameter(features[:, :, 1:].transpose(1, 2).contiguous().requires_grad_(True))
         self._scaling = nn.Parameter(scales.requires_grad_(True))
         self._rotation = nn.Parameter(rots.requires_grad_(True))
         self._opacity = nn.Parameter(opacities.requires_grad_(True))
+
+        # 初始化辅助变量
         self.max_radii2D = torch.zeros((self.get_xyz.shape[0]), device="cuda")
-        self.max_weight = torch.zeros((self.get_xyz.shape[0]), device="cuda")
+        # 🆕 如果原代码中有max_weight
+        if hasattr(self, 'max_weight'):
+            self.max_weight = torch.zeros((self.get_xyz.shape[0]), device="cuda")
 
     def training_setup(self, training_args):
         self.percent_dense = training_args.percent_dense
@@ -271,6 +347,8 @@ class GaussianModel:
         self._opacity = optimizable_tensors["opacity"]
 
     def load_ply(self, path):
+        # print(path)
+        # exit()
         plydata = PlyData.read(path)
 
         xyz = np.stack((np.asarray(plydata.elements[0]["x"]),
@@ -405,7 +483,7 @@ class GaussianModel:
         self._scaling = optimizable_tensors["scaling"]
         self._rotation = optimizable_tensors["rotation"]
 
-        self.xyz_gradient_accum = torch.zeros((self.get_xyz.shape[0], 1), device="cuda")
+        self.xyz_gradient_accum = torch.cat([self.xyz_gradient_accum,torch.zeros((new_xyz.shape[0], 1), device="cuda")], dim=0)
         self.xyz_gradient_accum_abs = torch.zeros((self.get_xyz.shape[0], 1), device="cuda")
         self.denom = torch.zeros((self.get_xyz.shape[0], 1), device="cuda")
         self.denom_abs = torch.zeros((self.get_xyz.shape[0], 1), device="cuda")
@@ -554,4 +632,47 @@ class GaussianModel:
         T = torch.tensor(fov_camera.T).float().cuda()
         pts = (pts-T)@R.transpose(-1,-2)
         return pts
-    
+
+    def update_with_pcd(self, pcd: o3d.geometry.PointCloud, merge_threshold=0.01, color_noise=0.05):
+        """
+        增量式添加新点云到高斯模型
+        Args:
+            pcd: Open3D点云对象
+            merge_threshold: 点距阈值，小于该值的点会被视为重复点
+            color_noise: 颜色扰动强度
+        """
+        # 转换点云数据为Tensor
+        new_xyz = torch.tensor(np.asarray(pcd.points),dtype=torch.float32,device=self._xyz.device)
+
+        # 如果有颜色数据，转换为SH系数
+        if pcd.has_colors():
+            new_colors = torch.tensor(np.asarray(pcd.colors),dtype=torch.float32,device=self._xyz.device)
+            # 添加颜色噪声避免artifacts
+            new_colors += (torch.rand_like(new_colors) * color_noise - color_noise / 2)
+            new_features_dc = RGB2SH(new_colors)
+        else:
+            # 若无颜色，使用随机颜色
+            new_features_dc = RGB2SH(torch.rand(new_xyz.shape[0], 3, device=new_xyz.device))
+
+            # 去重逻辑
+            if len(self._xyz) > 0:
+                dists = torch.cdist(new_xyz, self._xyz)
+            min_dists = dists.min(dim=1).values
+            mask = min_dists > merge_threshold
+            new_xyz = new_xyz[mask]
+            new_features_dc = new_features_dc[mask]
+
+            if len(new_xyz) == 0:
+                return  # 无新点需要添加
+
+        # 初始化新高斯参数
+        new_features = torch.zeros((new_xyz.shape[0], 3, (self.max_sh_degree + 1) ** 2),device=new_xyz.device)
+        new_features[:, :3, 0] = new_features_dc
+        new_scaling = torch.log(torch.ones_like(new_xyz) * 0.01)  # 初始尺度
+        new_rotation = torch.zeros((new_xyz.shape[0], 4), device=new_xyz.device)
+        new_rotation[:, 0] = 1  # 单位四元数
+        new_opacity = inverse_sigmoid(0.1 * torch.ones((new_xyz.shape[0], 1),device=new_xyz.device))
+        new_knn_f = torch.randn((new_xyz.shape[0], 6), device=new_xyz.device)
+
+        # 合并到现有模型
+        self.densification_postfix(new_xyz,new_knn_f,new_features[:, :, 0:1].transpose(1, 2).contiguous(),new_features[:, :, 1:].transpose(1, 2).contiguous(),new_opacity,new_scaling,new_rotation)

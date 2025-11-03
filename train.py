@@ -19,6 +19,7 @@ from utils.loss_utils import l1_loss, ssim, lncc, get_img_grad_weight
 from utils.graphics_utils import patch_offsets, patch_warp
 from gaussian_renderer import render, network_gui
 import sys, time
+import open3d as o3d
 from scene import Scene, GaussianModel
 from utils.general_utils import safe_state
 import cv2
@@ -93,6 +94,21 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     cmd = f'cp -rf ./utils {dataset.model_path}/'
     os.system(cmd)
 
+    # gaussians = GaussianModel(dataset.sh_degree)
+    # scene = Scene(dataset, gaussians)
+    # # print(dataset.__dict__)
+    # pcd_path = os.path.join(dataset.source_path, "train_pcds")
+    # # print(pcd_path )
+    # # exit()
+    # if first_iter == 0:
+    #     if hasattr():
+    #         # 从点云文件加载数据
+    #         init_pcd = o3d.io.read_point_cloud(pcd_path)
+    #         gaussians.create_from_pcd(init_pcd)  # 填充高斯参数
+    #     else:
+    #         print("no pcd")
+    # gaussians.training_setup(opt)
+
     gaussians = GaussianModel(dataset.sh_degree)
     scene = Scene(dataset, gaussians)
     gaussians.training_setup(opt)
@@ -124,32 +140,28 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     os.makedirs(debug_path, exist_ok=True)
 
     for iteration in range(first_iter, opt.iterations + 1):
-        # if network_gui.conn == None:
-        #     network_gui.try_connect()
-        # while network_gui.conn != None:
-        #     try:
-        #         net_image_bytes = None
-        #         custom_cam, do_training, pipe.convert_SHs_python, pipe.compute_cov3D_python, keep_alive, scaling_modifer = network_gui.receive()
-        #         if custom_cam != None:
-        #             net_image = render(custom_cam, gaussians, pipe, background, scaling_modifer)["render"]
-        #             net_image_bytes = memoryview((torch.clamp(net_image, min=0, max=1.0) * 255).byte().permute(1, 2, 0).contiguous().cpu().numpy())
-        #         network_gui.send(net_image_bytes, dataset.source_path)
-        #         if do_training and ((iteration < int(opt.iterations)) or not keep_alive):
-        #             break
-        #     except Exception as e:
-        #         network_gui.conn = None
-
         iter_start.record()
         gaussians.update_learning_rate(iteration)
         # Every 1000 its we increase the levels of SH up to a maximum degree
         if iteration % 1000 == 0:
             gaussians.oneupSHdegree()
 
+        # cameras = scene.getTrainCameras()
+        # print("Cameras from scene:", [vars(cam) for cam in cameras])  # 打印字典，展示所有相机属性
+        # exit()
         # Pick a random Camera
         if not viewpoint_stack:
             viewpoint_stack = scene.getTrainCameras().copy()
+            # print("Cameras from scene:", [vars(cam) for cam in  viewpoint_stack])
+            # exit()
         viewpoint_cam = viewpoint_stack.pop(randint(0, len(viewpoint_stack)-1))
-
+        # print("Viewpoint camera properties:", vars(viewpoint_cam))
+        # exit()
+        # if hasattr(viewpoint_cam, 'pcd_path'):
+        #     current_pcd = o3d.io.read_point_cloud(viewpoint_cam.pcd_path)
+        #     gaussians.update_with_pcd(current_pcd)
+        # print('pcd_path')
+        # exit()
         gt_image, gt_image_gray = viewpoint_cam.get_image()
         if iteration > 1000 and opt.exposure_compensation:
             gaussians.use_app = True
@@ -185,17 +197,16 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
             weight = opt.single_view_weight
             normal = render_pkg["rendered_normal"]
             depth_normal = render_pkg["depth_normal"]
-
             image_weight = (1.0 - get_img_grad_weight(gt_image))
             image_weight = (image_weight).clamp(0,1).detach() ** 2
             if not opt.wo_image_weight:
-                # image_weight = erode(image_weight[None,None]).squeeze()
+                # image_weight = erode(image_weight[None,None]).squeeze() 
                 normal_loss = weight * (image_weight * (((depth_normal - normal)).abs().sum(0))).mean()
             else:
                 normal_loss = weight * (((depth_normal - normal)).abs().sum(0)).mean()
             loss += (normal_loss)
 
-        # multi-view loss
+        # multi-view loss  opt.multi_view_weight_from_iter=7000
         if iteration > opt.multi_view_weight_from_iter:
             nearest_cam = None if len(viewpoint_cam.nearest_id) == 0 else scene.getTrainCameras()[random.sample(viewpoint_cam.nearest_id,1)[0]]
             use_virtul_cam = False
@@ -219,9 +230,16 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
                                             return_plane=True, return_depth_normal=False)
 
                 pts = gaussians.get_points_from_depth(viewpoint_cam, render_pkg['plane_depth'])
+                # image2pc_path=viewpoint_cam.image_path
+                # filename = os.path.basename(image2pc_path)
+                # timestamp_str = os.path.splitext(filename)[0]
+                # pc_path = os.path.join(dataset.source_path,"train_pcds",f"{timestamp_str}_cam.pcd")
+                # # print(pc_path)
+                # pts = o3d.io.read_point_cloud(pc_path)
+                # print(pts)
+                # exit()
                 pts_in_nearest_cam = pts @ nearest_cam.world_view_transform[:3,:3] + nearest_cam.world_view_transform[3,:3]
                 map_z, d_mask = gaussians.get_points_depth_in_depth_map(nearest_cam, nearest_render_pkg['plane_depth'], pts_in_nearest_cam)
-                
                 pts_in_nearest_cam = pts_in_nearest_cam / (pts_in_nearest_cam[:,2:3])
                 pts_in_nearest_cam = pts_in_nearest_cam * map_z.squeeze()[...,None]
                 R = torch.tensor(nearest_cam.R).float().cuda()
@@ -242,6 +260,8 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
                     weights[~d_mask] = 0
                 if iteration % 200 == 0:
                     gt_img_show = ((gt_image).permute(1,2,0).clamp(0,1)[:,:,[2,1,0]]*255).detach().cpu().numpy().astype(np.uint8)
+                    # print(gt_img_show.shape)
+                    # exit()
                     if 'app_image' in render_pkg:
                         img_show = ((render_pkg['app_image']).permute(1,2,0).clamp(0,1)[:,:,[2,1,0]]*255).detach().cpu().numpy().astype(np.uint8)
                     else:
@@ -265,6 +285,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
                     row1 = np.concatenate([d_mask_show_color, depth_color, depth_normal_show, image_weight_color], axis=1)
                     image_to_show = np.concatenate([row0, row1], axis=0)
                     cv2.imwrite(os.path.join(debug_path, "%05d"%iteration + "_" + viewpoint_cam.image_name + ".jpg"), image_to_show)
+
 
                 if d_mask.sum() > 0:
                     geo_loss = geo_weight * ((weights * pixel_noise)[d_mask]).mean()
@@ -367,9 +388,8 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
 
                 if iteration > opt.densify_from_iter and iteration % opt.densification_interval == 0:
                     size_threshold = 20 if iteration > opt.opacity_reset_interval else None
-                    gaussians.densify_and_prune(opt.densify_grad_threshold, opt.densify_abs_grad_threshold, 
-                                                opt.opacity_cull_threshold, scene.cameras_extent, size_threshold)
-            
+                    gaussians.densify_and_prune(opt.densify_grad_threshold, opt.densify_abs_grad_threshold, opt.opacity_cull_threshold, scene.cameras_extent, size_threshold)
+
             # multi-view observe trim
             if opt.use_multi_view_trim and iteration % 1000 == 0 and iteration < opt.densify_until_iter:
                 observe_the = 2
@@ -478,14 +498,14 @@ if __name__ == "__main__":
     parser.add_argument('--port', type=int, default=6007)
     parser.add_argument('--debug_from', type=int, default=-100)
     parser.add_argument('--detect_anomaly', action='store_true', default=False)
-    parser.add_argument("--test_iterations", nargs="+", type=int, default=[7_000, 30_000])
-    parser.add_argument("--save_iterations", nargs="+", type=int, default=[7_000, 30_000])
+    parser.add_argument("--test_iterations", nargs="+", type=int, default=[30_000, 70_000])
+    parser.add_argument("--save_iterations", nargs="+", type=int, default=[30_000, 70_000])
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--checkpoint_iterations", nargs="+", type=int, default=[])
     parser.add_argument("--start_checkpoint", type=str, default = None)
+    #parser.add_argument('--pc', type=str, default=None, help='Path to the point cloud file for initialization')
     args = parser.parse_args(sys.argv[1:])
     args.save_iterations.append(args.iterations)
-    
     print("Optimizing " + args.model_path)
 
     # Initialize system state (RNG)

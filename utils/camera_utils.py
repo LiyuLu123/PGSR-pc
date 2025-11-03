@@ -17,7 +17,7 @@ import sys
 WARNED = False
 
 def loadCam(args, id, cam_info, resolution_scale):
-    orig_w, orig_h = cam_info.width, cam_info.height
+    orig_w, orig_h = cam_info.image_width, cam_info.image_height
     if args.resolution in [1, 2, 4, 8]:
         resolution = round(orig_w/(resolution_scale * args.resolution)), round(orig_h/(resolution_scale * args.resolution))
     else:  # should be a type that converts to float
@@ -43,10 +43,10 @@ def loadCam(args, id, cam_info, resolution_scale):
     sys.stdout.flush()
 
     return Camera(colmap_id=cam_info.uid, R=cam_info.R, T=cam_info.T, 
-                  FoVx=cam_info.FovX, FoVy=cam_info.FovY,
+                  FoVx=cam_info.FoVx, FoVy=cam_info.FoVy,
                   image_width=resolution[0], image_height=resolution[1],
                   image_path=cam_info.image_path,
-                  image_name=cam_info.image_name, uid=cam_info.global_id, 
+                  image_name=cam_info.image_name, uid=cam_info.uid,  # 🔧 改为 cam_info.uid
                   preload_img=args.preload_img, 
                   ncc_scale=args.ncc_scale,
                   data_device=args.data_device)
@@ -72,11 +72,11 @@ def camera_to_JSON(id, camera : Camera):
     camera_entry = {
         'id' : id,
         'img_name' : camera.image_name,
-        'width' : camera.width,
-        'height' : camera.height,
+        'width' : camera.image_width,
+        'height' : camera.image_height,
         'position': pos.tolist(),
         'rotation': serializable_array_2d,
-        'fy' : fov2focal(camera.FovY, camera.height),
-        'fx' : fov2focal(camera.FovX, camera.width)
+        'fy' : fov2focal(camera.FoVy, camera.image_height),
+        'fx' : fov2focal(camera.FoVx, camera.image_width)
     }
     return camera_entry

@@ -62,7 +62,7 @@ def post_process_mesh(mesh, cluster_to_keep=1):
     print("num vertices post {}".format(len(mesh_0.vertices)))
     return mesh_0
 
-def render_set(model_path, name, iteration, views, scene, gaussians, pipeline, background, 
+def render_set(model_path, name, iteration, views, scene, gaussians, pipeline, background,
                app_model=None, max_depth=5.0, volume=None, use_depth_filter=False):
     gts_path = os.path.join(model_path, name, "ours_{}".format(iteration), "gt")
     render_path = os.path.join(model_path, name, "ours_{}".format(iteration), "renders")
@@ -75,6 +75,7 @@ def render_set(model_path, name, iteration, views, scene, gaussians, pipeline, b
     makedirs(render_normal_path, exist_ok=True)
 
     depths_tsdf_fusion = []
+
     for idx, view in enumerate(tqdm(views, desc="Rendering progress")):
         gt, _ = view.get_image()
         out = render(view, gaussians, pipeline, background, app_model=app_model)
@@ -136,22 +137,26 @@ def render_set(model_path, name, iteration, views, scene, gaussians, pipeline, b
 
 def render_sets(dataset : ModelParams, iteration : int, pipeline : PipelineParams, skip_train : bool, skip_test : bool,
                  max_depth : float, voxel_size : float, num_cluster: int, use_depth_filter : bool):
+
     with torch.no_grad():
         gaussians = GaussianModel(dataset.sh_degree)
+        print(f"Created GaussianModel with sh_degree: {dataset.sh_degree}")
         scene = Scene(dataset, gaussians, load_iteration=iteration, shuffle=False)
-        # app_model = AppModel()
-        # app_model.load_weights(scene.model_path)
-        # app_model.eval()
-        # app_model.cuda()
+        print(f"Scene loaded successfully")
+        print(f"Loaded iteration: {scene.loaded_iter}")
+
+        print(f"Number of Gaussians: {gaussians.get_xyz.shape[0]}")
 
         bg_color = [1,1,1] if dataset.white_background else [0, 0, 0]
         background = torch.tensor(bg_color, dtype=torch.float32, device="cuda")
+        print(f"Background color: {bg_color}")
         volume = o3d.pipelines.integration.ScalableTSDFVolume(
             voxel_length=voxel_size,
             sdf_trunc=4.0*voxel_size,
             color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8)
 
         if not skip_train:
+            print("Rendering training set...")
             render_set(dataset.model_path, "train", scene.loaded_iter, scene.getTrainCameras(), scene, gaussians, pipeline, background, 
                        max_depth=max_depth, volume=volume, use_depth_filter=use_depth_filter)
             print(f"extract_triangle_mesh")
@@ -174,17 +179,16 @@ if __name__ == "__main__":
     torch.set_num_threads(8)
     # Set up command line argument parser
     parser = ArgumentParser(description="Testing script parameters")
-    model = ModelParams(parser, sentinel=True)
+    model = ModelParams(parser,sentinel=True)
     pipeline = PipelineParams(parser)
     parser.add_argument("--iteration", default=-1, type=int)
     parser.add_argument("--skip_train", action="store_true")
     parser.add_argument("--skip_test", action="store_true")
     parser.add_argument("--quiet", action="store_true")
-    parser.add_argument("--max_depth", default=5.0, type=float)
-    parser.add_argument("--voxel_size", default=0.002, type=float)
+    parser.add_argument("--max_depth", default=100, type=float)
+    parser.add_argument("--voxel_size", default=0.2, type=float)
     parser.add_argument("--num_cluster", default=1, type=int)
     parser.add_argument("--use_depth_filter", action="store_true")
-
     args = get_combined_args(parser)
     print("Rendering " + args.model_path)
 

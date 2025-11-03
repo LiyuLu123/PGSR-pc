@@ -12,19 +12,23 @@ def init_colmap(args):
     scene_list = os.listdir(args.data_path)
     for scene in scene_list:
         scene_path = os.path.join(args.data_path, scene)
-        os.makedirs(scene_path + "/sparse", exist_ok=True)
+        # print(scene)
+        # exit()
+        os.makedirs(os.path.join(scene_path, "sparse"), exist_ok=True)
 
         os.system(f"rm -rf {scene_path}/images/*")
         os.system(f"rm -rf {scene_path}/sparse/*")
-        os.system(f"rm {scene_path}/database.db")
+        os.system(f"rm -f {scene_path}/database.db")
 
         ## Feature extraction
-        feat_extracton_cmd = colmap_command + " feature_extractor "\
-            "--database_path " + scene_path + "/database.db \
-            --image_path " + scene_path + "/input \
-            --ImageReader.single_camera 1 \
-            --ImageReader.camera_model " + args.camera + " \
-            --SiftExtraction.use_gpu " + str(use_gpu)
+        feat_extracton_cmd = (
+            f"{colmap_command} feature_extractor "
+            f"--database_path {scene_path}/database.db "
+            f"--image_path {scene_path}/input "
+            "--ImageReader.single_camera 1 "
+            f"--ImageReader.camera_model {args.camera} "
+            f"--SiftExtraction.use_gpu {use_gpu}"
+        )
         exit_code = os.system(feat_extracton_cmd)
         if exit_code != 0:
             logging.error(f"Feature extraction failed with code {exit_code}. Exiting.")
@@ -39,6 +43,7 @@ def init_colmap(args):
             logging.error(f"Feature matching failed with code {exit_code}. Exiting.")
             exit(exit_code)
 
+        os.makedirs(os.path.join(scene_path, "dense"), exist_ok=True)
         ### Bundle adjustment
         # The default Mapper tolerance is unnecessarily large,
         # decreasing it speeds up bundle adjustment steps.
@@ -54,21 +59,45 @@ def init_colmap(args):
 
         files = os.listdir(scene_path + "/sparse/0")
         # Copy each file from the source directory to the destination directory
-        for file in files:
-            destination_file = os.path.join(scene_path, "sparse", file)
-            source_file = os.path.join(scene_path, "sparse", "0", file)
-            shutil.move(source_file, destination_file)
+        # for file in files:
+        #     destination_file = os.path.join(scene_path, "sparse", "0", file)
+        #     source_file = os.path.join(scene_path, "sparse", "0", file)
+        #     shutil.move(source_file, destination_file)
 
         ### Image undistortion
         ## We need to undistort our images into ideal pinhole intrinsics.
         img_undist_cmd = (colmap_command + " image_undistorter \
             --image_path " + scene_path + "/input \
-            --input_path " + scene_path + "/sparse \
-            --output_path " + scene_path + "\
+            --input_path " + scene_path + "/sparse/0 \
+            --output_path " + scene_path + " \
             --output_type COLMAP")
         exit_code = os.system(img_undist_cmd)
         if exit_code != 0:
             logging.error(f"Mapper failed with code {exit_code}. Exiting.")
+            exit(exit_code)
+
+        # 新增稠密重建步骤
+        ### Dense reconstruction steps
+        # 使用patch_match_stereo生成深度图
+        dense_stereo_cmd = f"{colmap_command} patch_match_stereo \
+            --workspace_path {scene_path} \
+            --workspace_format COLMAP \
+            --PatchMatchStereo.geom_consistency true"
+        exit_code = os.system(dense_stereo_cmd)
+        if exit_code != 0:
+            logging.error(f"Patch match stereo failed with code {exit_code}. Exiting.")
+            exit(exit_code)
+
+
+        # 使用stereo_fusion融合生成稠密点云
+        dense_fusion_cmd = f"{colmap_command} stereo_fusion \
+            --workspace_path {scene_path}\
+            --workspace_format COLMAP \
+            --input_type geometric \
+            --output_path {scene_path}/dense/fused.ply"
+        exit_code = os.system(dense_fusion_cmd)
+        if exit_code != 0:
+            logging.error(f"Stereo fusion failed with code {exit_code}. Exiting.")
             exit(exit_code)
 
         if(args.resize):
@@ -98,7 +127,7 @@ def init_colmap(args):
                     logging.error(f"25% resize failed with code {exit_code}. Exiting.")
                     exit(exit_code)
 
-                destination_file = os.path.join(args.source_path, "images_8", file)
+                destination_file = os.path.join(scene_path, "images_8", file)
                 shutil.copy2(source_file, destination_file)
                 exit_code = os.system(magick_command + " mogrify -resize 12.5% " + destination_file)
                 if exit_code != 0:

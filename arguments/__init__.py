@@ -13,8 +13,46 @@ from argparse import ArgumentParser, Namespace
 import sys
 import os
 
+
 class GroupParams:
+    """参数组类 - 用于存储解析后的参数"""
     pass
+    # def __init__(self, args=None, group=None):
+    #     if args is not None and group is not None:
+    #         # 从group对象和args中复制属性
+    #         for key, value in vars(group).items():
+    #             if key.startswith('_'):
+    #                 # 处理带下划线的属性名（如_source_path -> source_path）
+    #                 clean_key = key[1:]  # 移除下划线
+    #                 if hasattr(args, clean_key):
+    #                     # 同时设置带下划线和不带下划线的版本
+    #                     setattr(self, key, getattr(args, clean_key))
+    #                     setattr(self, clean_key, getattr(args, clean_key))
+    #                 else:
+    #                     setattr(self, key, value)
+    #                     setattr(self, clean_key, value)  # 也设置不带下划线的版本
+    #             else:
+    #                 # 普通属性
+    #                 if hasattr(args, key):
+    #                     setattr(self, key, getattr(args, key))
+    #                 else:
+    #                     setattr(self, key, value)
+    #
+    #         # 🆕 确保关键参数存在
+    #         if not hasattr(self, 'source_path') and hasattr(self, '_source_path'):
+    #             self.source_path = self._source_path
+    #         if not hasattr(self, 'model_path') and hasattr(self, '_model_path'):
+    #             self.model_path = self._model_path
+    #         if not hasattr(self, 'images') and hasattr(self, '_images'):
+    #             self.images = self._images
+    #
+    # def __setattr__(self, name, value):
+    #     """允许动态设置属性"""
+    #     super().__setattr__(name, value)
+    #
+    # def __getattr__(self, name):
+    #     """处理不存在的属性访问，返回None而不是抛出异常"""
+    #     return None
 
 class ParamGroup:
     def __init__(self, parser: ArgumentParser, name : str, fill_none = False):
@@ -54,14 +92,19 @@ class ModelParams(ParamGroup):
         self._white_background = False
         self.data_device = "cuda"
         self.eval = False
+        self.llffhold = 8  # 对自定义数据无效
+        # 新增的自定义数据参数
+        self.data_format = "auto"  # auto, colmap, custom, blender
+        self.undistort = True      # 是否对图像进行去畸变
+        self.ncc_scale = 1
         self.preload_img = True
         self.ncc_scale = 1.0
         self.multi_view_num = 8
         self.multi_view_max_angle = 30
         self.multi_view_min_dis = 0.01
-        self.multi_view_max_dis = 1.5
+        self.multi_view_max_dis = 1.0
         super().__init__(parser, "Loading Parameters", sentinel)
-
+        
     def extract(self, args):
         g = super().extract(args)
         g.source_path = os.path.abspath(g.source_path)
@@ -80,7 +123,7 @@ class OptimizationParams(ParamGroup):
         self.position_lr_init = 0.00016
         self.position_lr_final = 0.0000016
         self.position_lr_delay_mult = 0.01
-        self.position_lr_max_steps = 30_000
+        self.position_lr_max_steps = 70_000
         self.feature_lr = 0.0025
         self.opacity_lr = 0.05
         self.scaling_lr = 0.005
@@ -96,14 +139,14 @@ class OptimizationParams(ParamGroup):
         
         self.wo_image_weight = False
         self.single_view_weight = 0.015
-        self.single_view_weight_from_iter = 7000
+        self.single_view_weight_from_iter =10_000
 
         self.use_virtul_cam = False
         self.virtul_cam_prob = 0.5
         self.use_multi_view_trim = True
         self.multi_view_ncc_weight = 0.15
         self.multi_view_geo_weight = 0.03
-        self.multi_view_weight_from_iter = 7000
+        self.multi_view_weight_from_iter = 10_000
         self.multi_view_patch_size = 3
         self.multi_view_sample_num = 102400
         self.multi_view_pixel_noise_th = 1.0
@@ -113,7 +156,7 @@ class OptimizationParams(ParamGroup):
         self.densify_abs_grad_threshold = 0.0008
         self.abs_split_radii2D_threshold = 20
         self.max_abs_split_points = 50_000
-        self.max_all_points = 6000_000
+        self.max_all_points = 1986496
         self.exposure_compensation = False
         self.random_background = False
         super().__init__(parser, "Optimization Parameters")

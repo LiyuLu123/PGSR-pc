@@ -81,9 +81,68 @@ def render(viewpoint_camera, pc : GaussianModel, pipe, bg_color : torch.Tensor, 
             sh2rgb = eval_sh(pc.active_sh_degree, shs_view, dir_pp_normalized)
             colors_precomp = torch.clamp_min(sh2rgb + 0.5, 0.0)
         else:
-            shs = pc.get_features
+            shs = pc.get_features # shs.shape ([52093, 16, 3])
     else:
         colors_precomp = override_color
+        
+    # # 在render函数中shs被赋值后添加：
+    # if shs is not None:
+    #     print("First 3 Gaussians SH coefficients:")
+    #     print(shs[:3])  # 显示前3个高斯点的所有球谐系数
+    #
+    #     # 或者只看第一个高斯点的详细信息
+    #     print("First Gaussian detailed SH:")
+    #     print(shs[0])
+    # exit()
+    # if colors_precomp is None:
+    #     # 调试：打印第一个高斯点的完整信息
+    #     debug_first_gaussian = True
+    #     if debug_first_gaussian and pc.get_features.shape[0] > 0:
+    #         print("\n" + "=" * 60)
+    #         print("DEBUG: First Gaussian Point Analysis")
+    #         print("=" * 60)
+    #
+    #         # 1. 基本信息
+    #         print(f"Total gaussians: {pc.get_features.shape[0]}")
+    #         print(f"Feature dimension: {pc.get_features.shape[1]}")
+    #         print(f"Max SH degree: {pc.max_sh_degree}")
+    #         print(f"Active SH degree: {pc.active_sh_degree}")
+    #
+    #         # 2. 原始球谐系数
+    #         first_features = pc.get_features[0]
+    #         print(f"\nRaw SH coefficients shape: {first_features.shape}")
+    #         print(f"Raw values: {first_features}")
+    #
+    #         # 3. 按通道分解（如果可能）
+    #         coeff_per_channel = (pc.max_sh_degree + 1) ** 2
+    #         expected_total = 3 * coeff_per_channel
+    #         print(f"Expected coefficients per channel: {coeff_per_channel}")
+    #         print(f"Expected total coefficients: {expected_total}")
+    #
+    #         if len(first_features) == expected_total:
+    #             for i, channel in enumerate(['R', 'G', 'B']):
+    #                 start = i * coeff_per_channel
+    #                 end = (i + 1) * coeff_per_channel
+    #                 coeffs = first_features[start:end]
+    #                 print(f"{channel} channel coefficients: {coeffs}")
+    #         else:
+    #             print(f"Warning: Actual feature size ({len(first_features)}) != expected ({expected_total})")
+    #
+    #         print("=" * 60 + "\n")
+
+    #     if pipe.convert_SHs_python:
+    #         shs_view = pc.get_features.transpose(1, 2).view(-1, 3, (pc.max_sh_degree + 1) ** 2)
+    #
+    #         # 打印重排后的第一个高斯点球谐系数
+    #         print("=== First Gaussian SH Coefficients (Reshaped) ===")
+    #         print(f"shs_view shape: {shs_view.shape}")
+    #         print(f"First gaussian shs_view:")
+    #         print(shs_view[0])  # 形状为 (3, (max_sh_degree+1)²)
+    #         print("R channel:", shs_view[0, 0, :])
+    #         print("G channel:", shs_view[0, 1, :])
+    #         print("B channel:", shs_view[0, 2, :])
+    #         print("=" * 50)
+    # exit()
 
     return_dict = None
     raster_settings = PlaneGaussianRasterizationSettings(
